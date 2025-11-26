@@ -1,0 +1,144 @@
+services:
+
+  # --- Service de Base de Données ---
+  mariadb:
+    image: mariadb:10.11
+    container_name: rundeck_mariadb
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - ./data/mariadb:/var/lib/mysql
+    networks:
+      - rundeck
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # --- Service Rundeck ---
+  #
+  rundeck:
+    image: rundeck/rundeck:5.7.0
+    container_name: rundeck
+    restart: unless-stopped
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      # Connexion à la base de données
+      RUNDECK_DATABASE_URL: jdbc:mysql://mariadb:3306:/${MYSQL_DATABASE}?autoReconnect=true&useSSL=false
+      RUNDECK_DATABASE_DRIVER: org.mariadb.jdbc.Driver
+      RUNDECK_DATABASE_USERNAME: ${MYSQL_USER}
+      RUNDECK_DATABASE_PASSWORD: ${MYSQL_PASSWORD}
+      # Configuration URL
+      RUNDECK_GRAILS_URL: ${RUNDECK_GRAILS_URL}
+      RUNDECK_SERVER_FORWARDED: "true"
+      #SERVER_JAVA_OPTS: "-Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.port=1099 -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.ssl=false"
+    volumes:
+      - ./data/rundeck:/home/rundeck/server/data
+      #- ./config/rundeck/rundeck-metrics-config.yaml:/home/rundeck/server/lib/jmx_exporter.yaml
+    networks:
+      - rundeck
+
+  rundeck-exporter:
+    image: bitnami/jmx-exporter:latest
+    container_name: rundeck_exporter
+    restart: unless-stopped
+    volumes:
+      - ./config/rundeck/rundeck-metrics-config.yaml:/opt/bitnami/jmx_exporter/conf/config.yaml
+    environment:
+      JMX_EXPORTER_CONFIG_FILE: /opt/bitnami/jmx_exporter/conf/config.yaml
+      JMX_EXPORTER_HOST: rundeck
+      JMX_EXPORTER_PORT: 1099
+    depends_on:
+      - rundeck
+    networks:
+      - rundeck
+
+
+  # --- NGINGX ---
+  nginx:
+    image: nginx:latest
+    container_name: rundeck_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/nginx/rundeck.conf:/etc/nginx/conf.d/default.conf
+      - ./config/nginx/ssl.conf:/etc/nginx/ssl.conf
+      - ./config/nginx/certs/server.key:/etc/nginx/certs/server.key
+      - ./config/nginx/certs/server.crt:/etc/nginx/certs/server.crt
+      - ./data/logs/nginx:/var/log/nginx
+    depends_on:
+      - rundeck
+    networks:
+      - rundeck
+
+  # --- Sonde Système (Node Exporter) ---
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: monitoring_node_exporter
+    restart: unless-stopped
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    networks:
+      - rundeck
+
+  # --- Base de données Métriques (Prometheus) ---
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: monitoring_prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.console.libraries=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    networks:
+      - rundeck
+
+
+  # --- visualisation (Grafana) ---
+  grafana:
+    image: grafana/grafana:latest
+    container_name: monitoring_grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GF_SECURITY_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+    networks:
+      - rundeck
+
+
+  # --- Réseau Interne ---
+networks:
+  rundeck:
+    driver: bridge
+
+  # --- Volumes ---
+volumes:
+  prometheus_data:
+  grafana_data:

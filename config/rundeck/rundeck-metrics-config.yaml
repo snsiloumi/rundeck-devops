@@ -1,0 +1,18 @@
+---
+jmxUrl: service:jmx:rmi:///jndi/rmi://localhost:1099/jmxrmi
+rules:
+  - pattern: "java.lang<type=OperatingSystem>(.*):"
+    name: "os_$1"
+    labels:
+      job: "os"
+    help: "OS metrics"
+  - pattern: "java.lang<type=Threading>(.*):"
+    name: "threading_$1"
+    labels:
+      job: "threading"
+    help: "Threading metrics"
+  - pattern: "java.lang<type=Memory>(.*):"
+    name: "memory_$1"
+    labels:
+      job: "memory"
+    help: "Memory metrics"
